@@ -52,8 +52,8 @@ func serveTransportsOver(t *testing.T, states []transportState) (string, func())
 					return
 				}
 				_ = json.NewEncoder(c).Encode(ipc.Response{
-					Success: true,
-					Data:    ipc.TransportsProvider(),
+					Success: true, DaemonPID: os.Getpid(),
+					Data: ipc.TransportsProvider(),
 				})
 			}(conn)
 		}
@@ -200,4 +200,13 @@ func TestPrintPathsAgreesWithUserpaths(t *testing.T) {
 		t.Errorf("system_socket = %q, want %q", got["system_socket"], userpaths.SystemSocketPath())
 	}
 	_ = os.Getenv("XDG_RUNTIME_DIR")
+}
+
+func TestStatusUsesAnsweringDaemonPID(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	sock, closeListener := serveTransportsOver(t, nil)
+	defer closeListener()
+	if _, pid, ok := queryTransportsAt(sock); !ok || pid != os.Getpid() {
+		t.Fatalf("reachable=%v daemon pid=%d want %d", ok, pid, os.Getpid())
+	}
 }

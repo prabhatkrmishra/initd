@@ -78,3 +78,25 @@ func TestBuildEnvironmentKeepsOwnerHomeForSameUID(t *testing.T) {
 		t.Fatalf("HOME = %q, want the inherited %q", envMap["HOME"], home)
 	}
 }
+
+func TestUserUnitSessionBusFollowsTargetUID(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires a different owner from target uid 0")
+	}
+	parent := "unix:path=/run/user/" + strconv.Itoa(os.Geteuid()) + "/bus"
+	for _, tc := range []struct{ inherited, extra, want string }{
+		{parent, "", "unix:path=/run/user/0/bus"},
+		{"unix:path=/tmp/custom", "", "unix:path=/tmp/custom"},
+		{parent, "Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/unit", "unix:path=/tmp/unit"},
+	} {
+		t.Setenv("DBUS_SESSION_BUS_ADDRESS", tc.inherited)
+		u := newTestUnit(t, "bus.service", "[Service]\nUser=0\nExecStart=/bin/true\n"+tc.extra+"\n")
+		env, _, err := u.buildEnvironment()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := env["DBUS_SESSION_BUS_ADDRESS"]; got != tc.want {
+			t.Fatalf("got %q want %q", got, tc.want)
+		}
+	}
+}

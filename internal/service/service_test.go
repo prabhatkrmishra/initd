@@ -411,3 +411,36 @@ func procState(pid int) byte {
 	}
 	return 0
 }
+
+func TestControlGroupWaitsForChildAfterLeaderExit(t *testing.T) {
+	dir := t.TempDir()
+	worker := filepath.Join(dir, "worker")
+	ready := filepath.Join(dir, "ready")
+	done := filepath.Join(dir, "done")
+	// The leader exits on TERM. Its child needs a short grace period to flush.
+	body := "#!/bin/sh\n( trap 'sleep 0.6; touch " + done + "; exit 0' TERM; touch " + ready + "; while :; do sleep 0.05; done ) &\nwait\n"
+	if err := os.WriteFile(worker, []byte(body), 0755); err != nil {
+		t.Fatal(err)
+	}
+	u := newTestUnit(t, "group.service", "[Service]\nType=simple\nKillMode=control-group\nExecStart="+worker+"\n")
+	if _, err := u.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = u.Stop(time.Second)
+			t.Fatal("worker did not start")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := u.Stop(3 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(done); err != nil {
+		t.Fatal("stop returned before child finished")
+	}
+}

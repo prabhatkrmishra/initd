@@ -846,8 +846,8 @@ func (u *Unit) runStartSequence(token int, args []string, envMap map[string]stri
 	u.Cmd = cmd
 	u.Runtime.StartedAt = time.Now()
 	u.Runtime.StartedAtMonotonic = logging.MonotonicNow()
-	stdoutLogger.PID = cmd.Process.Pid
-	stderrLogger.PID = cmd.Process.Pid
+	stdoutLogger.SetPID(cmd.Process.Pid)
+	stderrLogger.SetPID(cmd.Process.Pid)
 	// systemd records ExecMainPID the moment it forks, before the type is
 	// confirmed, so a unit that dies in "activating" still reports how its
 	// process ended. MainPID stays zero until the type is known to be up.
@@ -1200,7 +1200,7 @@ func (u *Unit) Stop(timeout time.Duration) error {
 			// If there is no PID at all (lost track, external gone,
 			// oneshot with no process), nothing is running: a stopping
 			// unit must go inactive instead of sleeping until timeout.
-			if pid == 0 && (cmd == nil || cmd.Process == nil || !processAlive(cmd.Process.Pid)) {
+			if pid == 0 && (cmd == nil || cmd.Process == nil || !processAlive(cmd.Process.Pid)) && !u.unitGroupAlive(0, pgid, killProcessGroup) {
 				u.transitionState(StateInactive, "")
 				return true
 			}
@@ -1209,7 +1209,9 @@ func (u *Unit) Stop(timeout time.Duration) error {
 				return true
 			}
 			state := u.Snapshot().State
-			if state == StateInactive || state == StateFailed {
+			// handleExit observes only the leader. In control-group mode
+			// the group liveness check above must decide when stop is done.
+			if !killProcessGroup && (state == StateInactive || state == StateFailed) {
 				return true
 			}
 		}
@@ -1375,6 +1377,11 @@ func (u *Unit) buildEnvironment() (map[string]string, []string, error) {
 				envMap["HOME"] = acct.HomeDir
 			}
 			envMap["XDG_RUNTIME_DIR"] = fmt.Sprintf("/run/user/%d", creds.uid)
+			// A nested user manager must not try its parent's private bus.
+			// Leave custom bus transports and explicit unit overrides alone.
+			if envMap["DBUS_SESSION_BUS_ADDRESS"] == fmt.Sprintf("unix:path=/run/user/%d/bus", os.Geteuid()) {
+				envMap["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + envMap["XDG_RUNTIME_DIR"] + "/bus"
+			}
 		}
 	}
 
@@ -2565,8 +2572,8 @@ func (u *Unit) runCommandStatus(command string, envMap map[string]string, envLis
 		}
 		return 0, err
 	}
-	stdoutLogger.PID = cmd.Process.Pid
-	stderrLogger.PID = cmd.Process.Pid
+	stdoutLogger.SetPID(cmd.Process.Pid)
+	stderrLogger.SetPID(cmd.Process.Pid)
 	// systemd runs ExecStartPre and ExecStopPost inside the unit's cgroup, so a
 	// KillMode that sweeps the group is meant to reach them too.
 	if cmd.Process != nil {

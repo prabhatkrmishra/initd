@@ -97,7 +97,11 @@ func main() {
 			"--daemonize refused under PID 1: the initial parent exit would panic the kernel; run without --daemonize as init")
 		os.Exit(1)
 	}
-	if cfg.daemonize && os.Getenv("INITD_DAEMONIZED") != "1" {
+	// The handoff marker belongs to this exec only. A nested user manager
+	// or login shell must be able to daemonize independently.
+	detachedChild := os.Getenv("INITD_DAEMONIZED") == "1"
+	os.Unsetenv("INITD_DAEMONIZED")
+	if cfg.daemonize && !detachedChild {
 		if err := spawnDetached(cfg); err != nil {
 			logging.KernelPrintf(os.Stderr, "initd", os.Getpid(), "daemonize: %v", err)
 			os.Exit(1)
@@ -110,7 +114,7 @@ func main() {
 
 	signals := make(chan os.Signal, 16)
 
-	if initMode {
+	if initMode && os.Getpid() == 1 {
 		signal.Notify(signals, syscall.SIGTERM, syscall.SIGCHLD, syscall.SIGPWR)
 	} else {
 		signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
@@ -281,7 +285,7 @@ func main() {
 		// exitHandedOff is the private signal `--daemonize` uses to tell its
 		// launcher that the supervisor the caller asked for is already up;
 		// an interactive invocation just exits 0 like any idempotent start.
-		if os.Getenv("INITD_DAEMONIZED") == "1" {
+		if detachedChild {
 			os.Exit(exitHandedOff)
 		}
 		os.Exit(0)
@@ -832,7 +836,13 @@ func queryTransportsAt(sock string) ([]transportState, int, bool) {
 		}
 		return states[i].Scope < states[j].Scope
 	})
-	return states, readPidFileInt(), true
+	// A login shell can use a different runtime directory from its
+	// supervisor. Prefer the answering process over a local PID file.
+	pid := resp.DaemonPID
+	if pid <= 0 {
+		pid = readPidFileInt() // compatibility with older daemons
+	}
+	return states, pid, true
 }
 
 // ipcSocketPath is the socket a status query dials: the one this daemon would
@@ -941,6 +951,26 @@ func spawnDetached(cfg daemonConfig) error {
 	return spawnDetachedAs(cfg, "")
 }
 
+// Removing --daemonize also removes the parser's default PID file.
+// Carry the resolved path across exec, including for --wait-ready.
+func detachedArgs(args []string, pidFile string) []string {
+	child := make([]string, 0, len(args)+1)
+	hasPIDFile := false
+	for _, arg := range args {
+		if arg == "--daemonize" {
+			continue
+		}
+		if arg == "--pid-file" || strings.HasPrefix(arg, "--pid-file=") {
+			hasPIDFile = true
+		}
+		child = append(child, arg)
+	}
+	if !hasPIDFile && pidFile != "" {
+		child = append(child, "--pid-file="+pidFile)
+	}
+	return child
+}
+
 // spawnDetachedAs is spawnDetached with the child binary injectable. Empty bin
 // means "re-exec ourselves", which is the production path; a test passes a
 // helper instead so the launcher's own behaviour can be driven.
@@ -965,13 +995,7 @@ func spawnDetachedAs(cfg daemonConfig, bin string) error {
 	}
 	defer null.Close()
 
-	childArgs := []string{}
-	for _, a := range os.Args[1:] {
-		if a == "--daemonize" {
-			continue
-		}
-		childArgs = append(childArgs, a)
-	}
+	childArgs := detachedArgs(os.Args[1:], cfg.pidFile)
 	// The child starts with Dir=/, so a bare argv[0] must be resolved before
 	// the exec. /proc/self/exe is authoritative; resolving "initd" against the
 	// login cwd instead can name an unrelated file (the source tree at

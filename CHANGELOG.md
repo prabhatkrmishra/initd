@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.1] - 2027-01-01
+
+### Fixed
+- Detached startup passes the default PID file to the child. Nested managers can daemonize independently, and init-lite handles SIGINT through its graceful shutdown path.
+- `initd --status` reports the PID of the responding supervisor even when the caller uses a different runtime directory. Older daemons retain the PID file fallback.
+- Units that switch users now use the target user's session bus when they inherit the manager's standard bus address. Explicit overrides and custom bus addresses are preserved.
+- Services using `KillMode=control-group` wait for remaining children after the leader exits. The default process-only behavior is unchanged.
+- Service output and helper logging now synchronize PID updates to prevent a race during startup.
+
 ## [1.4.0] - 2026-11-20
 
 This release exists so systemd-shaped clients can talk to initd the way they talk to systemd on a host where systemd does not run. The bus must answer, answer fast, and answer with the right shape; the session fixes below are what make that path survive a real login, from logind's pidfd payload to the `UnitRemoved` signal that lets it reap a closed session. The full suite is clean under `go test -race`.
@@ -183,6 +192,7 @@ Nine bugs fixed, the two most consequential being that a control socket could be
 - Unmodified systemd `*.service` support for `simple`, `oneshot`, `forking`, `notify`/`notify-reload`; safe fallback to `simple` for `exec`, `idle`, `dbus` and unknown types.
 - Familiar `systemctl` workflow: start/stop/restart, enable/disable, status/is-active/is-enabled, list-units, list-unit-files, daemon-reload, plus `reboot`/`poweroff`/`halt`.
 
+[1.4.1]: https://github.com/prabhatkrmishra/initd/releases/tag/v1.4.1
 [1.0.3]: https://github.com/prabhatkrmishra/initd/releases/tag/v1.0.3
 [1.0.2]: https://github.com/prabhatkrmishra/initd/releases/tag/v1.0.2
 [1.0.1]: https://github.com/prabhatkrmishra/initd/releases/tag/v1.0.1

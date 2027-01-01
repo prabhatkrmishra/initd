@@ -126,6 +126,7 @@ func (b *Buffer) Entries() []Entry {
 }
 
 type LineLogger struct {
+	pidMu  sync.Mutex
 	Unit   string
 	PID    int
 	Level  Level
@@ -133,10 +134,21 @@ type LineLogger struct {
 	Output io.Writer
 }
 
+// SetPID publishes the child identity after Cmd.Start. The output pumps
+// can already be running at that point, including for short-lived helpers.
+func (l *LineLogger) SetPID(pid int) {
+	l.pidMu.Lock()
+	l.PID = pid
+	l.pidMu.Unlock()
+}
+
 func (l *LineLogger) Write(p []byte) (int, error) {
 	if l.Buffer == nil {
 		return len(p), nil
 	}
+	l.pidMu.Lock()
+	pid := l.PID
+	l.pidMu.Unlock()
 	reader := bufio.NewScanner(strings.NewReader(string(p)))
 	for reader.Scan() {
 		line := strings.TrimSpace(reader.Text())
@@ -147,7 +159,7 @@ func (l *LineLogger) Write(p []byte) (int, error) {
 			Timestamp: MonotonicNow(),
 			WallTime:  time.Now(),
 			Unit:      l.Unit,
-			PID:       l.PID,
+			PID:       pid,
 			Level:     l.Level,
 			Message:   line,
 		}

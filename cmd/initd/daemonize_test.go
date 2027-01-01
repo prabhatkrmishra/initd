@@ -231,3 +231,23 @@ func TestResolveSocketPathLeavesExplicitChoicesAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestDetachedChildKeepsResolvedPidFile(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	for _, args := range [][]string{
+		{"--init", "--daemonize", "--wait-ready"},
+		{"--daemonize", "--pid-file", "/tmp/custom.pid", "--socket=/tmp/manager.sock"},
+	} {
+		parent, err := parseArgs(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		child, err := parseArgs(detachedArgs(args, parent.pidFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if child.daemonize || child.pidFile == "" || child.pidFile != parent.pidFile || child.initMode != parent.initMode || child.socketPath != parent.socketPath {
+			t.Fatalf("detached configuration mismatch: parent %+v child %+v", parent, child)
+		}
+	}
+}

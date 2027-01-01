@@ -50,9 +50,10 @@ type Request struct {
 }
 
 type Response struct {
-	Success bool        `json:"success"`
-	Message string      `json:"message,omitempty"`
-	Data    interface{} `json:"data,omitempty"`
+	DaemonPID int         `json:"daemon_pid,omitempty"`
+	Success   bool        `json:"success"`
+	Message   string      `json:"message,omitempty"`
+	Data      interface{} `json:"data,omitempty"`
 }
 
 type StatusData struct {
@@ -804,9 +805,9 @@ func dispatch(req Request, manager *supervisor.Manager) Response {
 		// The daemon owns this state - it is the process holding the sockets
 		// and the bus names - so a client asking has to be told, not to guess.
 		if TransportsProvider == nil {
-			return Response{Success: true, Data: []map[string]string{}}
+			return Response{Success: true, DaemonPID: os.Getpid(), Data: []map[string]string{}}
 		}
-		return Response{Success: true, Data: TransportsProvider()}
+		return Response{Success: true, DaemonPID: os.Getpid(), Data: TransportsProvider()}
 	case "daemon-reload":
 		if err := manager.Reload(); err != nil {
 			return Response{Success: false, Message: err.Error()}
